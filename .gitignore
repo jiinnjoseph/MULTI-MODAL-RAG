@@ -1,0 +1,11 @@
+# ENVIROMENT :
+
+/env
+
+# API KEYS :
+
+.env
+
+# python cache :
+
+__pycache__
