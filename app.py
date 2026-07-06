@@ -26,16 +26,6 @@ st.set_page_config(
     layout="wide",
 )
 
-
-# ─────────────────────────────────────────────────────────────────────────
-# Theme — professional dark mode (enterprise register)
-#
-# Color    — bg #0F1115 · surface #161A20 · surface-raised #1C212A
-#            accent (primary) #4FD1C5 (cyan-teal) · text #E7E9EC · text-soft #8A929E
-# Type     — "Inter" for everything; "JetBrains Mono" for counts/labels
-# This block is pure CSS injection via st.markdown — no Streamlit logic
-# below this point has been altered from the original.
-# ─────────────────────────────────────────────────────────────────────────
 CUSTOM_CSS = """
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -392,17 +382,17 @@ if any_uploaded and st.session_state.get("indexed_signature") != upload_signatur
                     audio_chunks["text_chunks"],
                     modality="audio",
                     source=audio_file.name,
-                    document_id=st.session_state["current_document_id"]
+                    document_id=st.session_state["current_document_id"],
                 )
-                 
-                if audio_chunks["images"]:
+
+                if audio_chunks.get("images"):
                     index_image_vectors(
                         client,
                         images=audio_chunks["images"],
-                        descriptions=[audio_chunks["image_descriptions"]],
+                        descriptions=audio_chunks.get("image_descriptions", []),
                         modality="audio",
-                        source=image_file.name,
-                        document_id=st.session_state["current_document_id"], 
+                        source=audio_file.name,
+                        document_id=st.session_state["current_document_id"],
                     )
 
             if video_file:
@@ -413,9 +403,18 @@ if any_uploaded and st.session_state.get("indexed_signature") != upload_signatur
                     video_chunks["text_chunks"],
                     modality="video",
                     source=video_file.name,
-                    document_id=st.session_state["current_document_id"]
-                    
+                    document_id=st.session_state["current_document_id"],
                 )
+
+                if video_chunks.get("images"):
+                    index_image_vectors(
+                        client,
+                        images=video_chunks["images"],
+                        descriptions=video_chunks.get("image_descriptions", []),
+                        modality="video",
+                        source=video_file.name,
+                        document_id=st.session_state["current_document_id"],
+                    )
 
             
             if image_file:
@@ -458,31 +457,34 @@ with st.form(key="ask_form", clear_on_submit=False, border=False):
             key="question_input",
         )
     with btn_col:
-        st.form_submit_button("➤")
+        submitted = st.form_submit_button("➤")
 
-if question:
-        
-        try:
-            client = get_client()
-        except ValueError as exc:
-            st.error(str(exc))
-            st.stop()
+if submitted and question:
+    try:
+        client = get_client()
+    except ValueError as exc:
+        st.error(str(exc))
+        st.stop()
 
-        try:
-            with st.spinner("Retrieving relevant information..."):
-                results = retrieve(query=question, client=client, document_id=st.session_state["current_document_id"],limit=5)
-        except Exception as exc:
-            st.error(f"Could not reach Qdrant: {exc}")
-            st.info(
-                "Check that Qdrant is running and that `QDRANT_URL` in `.env` points to your cluster."
+    try:
+        with st.spinner("Retrieving relevant information..."):
+            results = retrieve(
+                query=question,
+                client=client,
+                document_id=st.session_state["current_document_id"],
+                limit=5,
             )
-            st.stop()
+    except Exception as exc:
+        st.error(f"Could not reach Qdrant: {exc}")
+        st.info(
+            "Check that Qdrant is running and that `QDRANT_URL` in `.env` points to your cluster.")
+        st.stop()
 
-        with st.spinner("Generating answer..."):
-            answer = generate_answer(
-                user_question=question,
-                retrieved_chunks=results,
-            )
+    with st.spinner("Generating answer..."):
+        answer = generate_answer(
+            user_question=question,
+            retrieved_chunks=results,
+        )
 
-        st.markdown("### Answer")
-        st.write(answer)
+    st.markdown("### Answer")
+    st.write(answer)

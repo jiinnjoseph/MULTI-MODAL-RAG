@@ -3,13 +3,10 @@ python-docx
 python-pptx
 openpyxl
 pandas
-faiss-cpu
 openai
-anthropic
 langchain-text-splitters
 python-dotenv
 pillow
-faster-whisper
 numpy
 pytesseract
 tesseract
@@ -21,3 +18,5 @@ streamlit
 google-genai
 torchvision
 ffmpeg-python
+ultralytics
+opencv-python-headless

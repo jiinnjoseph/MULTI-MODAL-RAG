@@ -4,9 +4,9 @@ from ultralytics import YOLO
 import numpy as np
 import cv2
 import ssl
-import streamlit as st
 import tempfile
 import base64
+import pandas as pd
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
@@ -15,7 +15,6 @@ import certifi
 import ffmpeg
 from google.genai import types
 from docx import Document
-import pandas as pd
 import docx.oxml.ns as ns
 import pytesseract
 from pptx import Presentation
@@ -260,8 +259,7 @@ def _extract_xlsx(data: bytes) -> str:
 
 
 def _extract_csv(data: bytes) -> str:
-    import pandas as pd
-
+    
     try:
         df = pd.read_csv(BytesIO(data), encoding="utf-8").fillna("").astype(str)
     except UnicodeDecodeError:
@@ -561,8 +559,21 @@ def process_video(uploaded_file):
 
     video_path.unlink(missing_ok=True)
 
+    images = []
+    descriptions = []
+    for frame_data in enriched_frames:
+        frame_bytes = frame_data["frame"]
+        image = Image.open(BytesIO(frame_bytes)).convert("RGB")
+        images.append(image)
+        descriptions.append(
+            "Detected objects: "
+            + ", ".join(obj["label"] for obj in frame_data["objects"])
+            if frame_data["objects"]
+            else "No objects detected."
+        )
+
     return {
         "text_chunks": text_chunks,
-        "frames": enriched_frames,
-        "image_descriptions": [],
+        "images": images,
+        "image_descriptions": descriptions,
     }
