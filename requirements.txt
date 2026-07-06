@@ -6,11 +6,10 @@ pandas
 openai
 langchain-text-splitters
 python-dotenv
-pillow
+Pillow
 numpy
 pytesseract
-tesseract
-sentence_transformers
+sentence-transformers
 transformers
 groq
 qdrant-client
@@ -18,5 +17,5 @@ streamlit
 google-genai
 torchvision
 ffmpeg-python
-ultralytics
+ultralytics==8.0.196
 opencv-python-headless
