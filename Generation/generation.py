@@ -2,6 +2,7 @@ from Retrieval.retrieval import RetrievalResult, results_as_context
 from groq import Groq
 import os
 from dotenv import load_dotenv
+from Utils.secrets import get_secret
 
 load_dotenv()
 
@@ -14,7 +15,11 @@ def generate_answer(
     if not retrieved_chunks:
         return "I could not find any relevant passage in the uploaded document to answer that question."
 
-    client = Groq(api_key=os.getenv("GROQ_API_KEY"))
+    api_key = get_secret("GROQ_API_KEY")
+    if not api_key:
+        return "GROQ_API_KEY is not configured. Please set it in your Streamlit Cloud secrets or local .env file."
+
+    client = Groq(api_key=api_key)
     prompt_context = results_as_context(retrieved_chunks)
     response = client.chat.completions.create(
         model="llama-3.3-70b-versatile",

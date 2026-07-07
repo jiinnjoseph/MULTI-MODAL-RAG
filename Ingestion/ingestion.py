@@ -21,6 +21,7 @@ from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 from groq import Groq
 from dotenv import load_dotenv
+from Utils.secrets import get_secret
 from langchain_text_splitters import (
     MarkdownTextSplitter,
     RecursiveCharacterTextSplitter,
@@ -31,7 +32,19 @@ from pypdf import PdfReader
 
 load_dotenv()
 
-client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+gemini_api_key = get_secret("GEMINI_API_KEY")
+if gemini_api_key:
+    client = genai.Client(api_key=gemini_api_key)
+else:
+    client = None
+
+
+def _get_gemini_client():
+    if client is None:
+        raise RuntimeError(
+            "GEMINI_API_KEY is not set. Please add it to Streamlit Cloud secrets or your local .env file."
+        )
+    return client
 
 ssl._create_default_https_context = lambda: ssl.create_default_context(
     cafile=certifi.where()
@@ -86,12 +99,19 @@ If there is no speech, state that clearly and describe the audio instead.
 
 _GROQ_VISION_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct"
 
-VISION_MODEL  = YOLO("yolov8n.pt") 
+VISION_MODEL = None
+
+
+def _get_vision_model():
+    global VISION_MODEL
+    if VISION_MODEL is None:
+        VISION_MODEL = YOLO("yolov8n.pt")
+    return VISION_MODEL
 
 
 @lru_cache(maxsize=1)
 def _get_groq_client() -> Groq:
-    api_key = os.getenv("GROQ_API_KEY")
+    api_key = get_secret("GROQ_API_KEY")
     if not api_key:
         raise RuntimeError("GROQ_API_KEY is not set.")
     return Groq(api_key=api_key)
@@ -356,9 +376,10 @@ def split_image_content(
 
 
 def _transcribe_audio_path(audio_path: Path) -> str:
-    audio_file = client.files.upload(file=str(audio_path))
+    gemini_client = _get_gemini_client()
+    audio_file = gemini_client.files.upload(file=str(audio_path))
 
-    response = client.models.generate_content(
+    response = gemini_client.models.generate_content(
         model="gemini-2.5-flash",
         contents=[
             audio_file,
@@ -370,7 +391,8 @@ def _transcribe_audio_path(audio_path: Path) -> str:
 
 
 def extract_audio_content(file_bytes: bytes, filename: str) -> str:
-    response = client.models.generate_content(
+    gemini_client = _get_gemini_client()
+    response = gemini_client.models.generate_content(
         model="gemini-2.5-flash",
         contents=[
             AUDIO_PROMPT,
@@ -461,13 +483,14 @@ def detect_objects(frame_bytes: bytes):
     np_arr = np.frombuffer(frame_bytes, np.uint8)
     img = cv2.imdecode(np_arr, cv2.IMREAD_COLOR)
 
-    results = VISION_MODEL(img, verbose=False)[0]
+    model = _get_vision_model()
+    results = model(img, verbose=False)[0]
 
     objects = []
 
     for box in results.boxes:
         cls_id = int(box.cls[0])
-        label = VISION_MODEL.names[cls_id]
+        label = model.names[cls_id]
         conf = float(box.conf[0])
 
         objects.append({
