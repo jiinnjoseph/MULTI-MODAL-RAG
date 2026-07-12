@@ -10,12 +10,13 @@ Pillow
 numpy
 pytesseract
 sentence-transformers
-transformers
+transformers==4.57.1
 groq
 qdrant-client
 streamlit
 google-genai
 torchvision
 ffmpeg-python
-ultralytics==8.0.196
+faster-whisper
+ultralytics
 opencv-python-headless

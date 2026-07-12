@@ -10,7 +10,7 @@ load_dotenv()
 def generate_answer(
     user_question: str,
     retrieved_chunks: list[RetrievalResult],
-    temperature: float = 0.2,
+    temperature: float,
 ) -> str:
     if not retrieved_chunks:
         return "I could not find any relevant passage in the uploaded document to answer that question."

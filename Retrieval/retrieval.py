@@ -18,15 +18,21 @@ TEXT_MODALITIES = {"document", "image", "audio", "video"}
 VISUAL_MODALITIES = {"image", "video"}
 
 
-@dataclass(slots=True)
 class RetrievalResult:
-    id: str | int
-    score: float
-    modality: str
-    vector_space: str
-    text: str | None
-    source: str | None
-    payload: dict[str, Any]
+    """Lightweight result container for retrieval hits."""
+    __slots__ = ("id", "score", "modality", "vector_space", "text", "source", "payload")
+
+    def __init__(self, id: str | int, score: float, modality: str, vector_space: str, text: str | None, source: str | None, payload: dict[str, Any]):
+        self.id = id
+        self.score = score
+        self.modality = modality
+        self.vector_space = vector_space
+        self.text = text
+        self.source = source
+        self.payload = payload
+
+    def __repr__(self) -> str:  # pragma: no cover - simple repr
+        return f"RetrievalResult(id={self.id!r}, score={self.score:.4f}, modality={self.modality!r})"
 
 
 

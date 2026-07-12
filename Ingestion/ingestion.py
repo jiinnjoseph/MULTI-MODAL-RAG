@@ -1,26 +1,31 @@
 from __future__ import annotations
-import os
-from ultralytics import YOLO
-import numpy as np
-import cv2
 import ssl
 import tempfile
 import base64
+import streamlit as st
+import cv2
 import pandas as pd
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from google import genai
 import certifi
+import numpy as np
 import ffmpeg
 from google.genai import types
 from docx import Document
 import docx.oxml.ns as ns
 import pytesseract
+import mimetypes
+import tempfile
+from pathlib import Path
+from google.genai import types
+from faster_whisper import WhisperModel
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 from groq import Groq
 from dotenv import load_dotenv
+from ultralytics import YOLO
 from Utils.secrets import get_secret
 from langchain_text_splitters import (
     MarkdownTextSplitter,
@@ -39,6 +44,12 @@ else:
     client = None
 
 
+@lru_cache(maxsize=1)
+def _get_whisper_model():
+    return WhisperModel("base", device="cpu",compute_type="int8",)
+
+
+
 def _get_gemini_client():
     if client is None:
         raise RuntimeError(
@@ -49,8 +60,6 @@ def _get_gemini_client():
 ssl._create_default_https_context = lambda: ssl.create_default_context(
     cafile=certifi.where()
 )
-
-# ── Constants ─────────────────────────────────────────────────────────────────
 
 SUPPORTED_DOCUMENTS = {".pdf", ".docx", ".pptx", ".xlsx", ".xls", ".csv", ".tsv", ".txt", ".md", ".json",}
 SUPPORTED_IMAGES = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tiff", ".tif"}
@@ -99,15 +108,10 @@ If there is no speech, state that clearly and describe the audio instead.
 
 _GROQ_VISION_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct"
 
-VISION_MODEL = None
 
-
+@st.cache_resource
 def _get_vision_model():
-    global VISION_MODEL
-    if VISION_MODEL is None:
-        VISION_MODEL = YOLO("yolov8n.pt")
-    return VISION_MODEL
-
+    return YOLO("yolov8n.pt")
 
 @lru_cache(maxsize=1)
 def _get_groq_client() -> Groq:
@@ -375,15 +379,44 @@ def split_image_content(
     ]
 
 
-def _transcribe_audio_path(audio_path: Path) -> str:
+
+
+def _transcribe_audio_whisper(audio_path: Path) -> str:
+    """Primary transcription using Whisper."""
+
+    model = _get_whisper_model()
+    segments, _ = model.transcribe(str(audio_path))
+
+    text = " ".join(segment.text.strip() for segment in segments).strip()
+
+    if (
+    not text
+    or len(text.split()) < 5
+    or text.lower() in {
+        "[music]",
+        "music",
+        "[applause]",
+        "...",
+    }):
+     raise RuntimeError("Whisper produced insufficient transcript.")
+
+    return text
+
+
+def _transcribe_audio_gemini(audio_path: Path) -> str:
+    """Fallback transcription using Gemini File API."""
     gemini_client = _get_gemini_client()
-    audio_file = gemini_client.files.upload(file=str(audio_path))
+
+    if gemini_client is None:
+        raise RuntimeError("GEMINI_API_KEY is not configured.")
+
+    uploaded = gemini_client.files.upload(file=str(audio_path))
 
     response = gemini_client.models.generate_content(
         model="gemini-2.5-flash",
         contents=[
-            audio_file,
-            "Transcribe this audio exactly. Return only the transcript."
+            uploaded,
+            "Transcribe this audio exactly. Return only the transcript.",
         ],
     )
 
@@ -391,21 +424,53 @@ def _transcribe_audio_path(audio_path: Path) -> str:
 
 
 def extract_audio_content(file_bytes: bytes, filename: str) -> str:
-    gemini_client = _get_gemini_client()
-    response = gemini_client.models.generate_content(
-        model="gemini-2.5-flash",
-        contents=[
-            AUDIO_PROMPT,
-            types.Part.from_bytes(
-                data=file_bytes,
-                mime_type="audio/mpeg", 
-            ),
-        ],
-    )
+    suffix = Path(filename).suffix or ".wav"
 
-    return response.text
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        tmp.write(file_bytes)
+        tmp_path = Path(tmp.name)
+
+    try:
+        
+        try:
+            return _transcribe_audio_whisper(tmp_path)
+        except Exception as e:
+            print(f"Whisper failed: {e}")
+
+        try:
+            return _transcribe_audio_gemini(tmp_path)
+        except Exception as e:
+            print(f"Gemini File API failed: {e}")
+
+        gemini_client = _get_gemini_client()
+
+        if gemini_client is None:
+            raise RuntimeError("GEMINI_API_KEY is not configured.")
+
+        mime_type = (
+            mimetypes.guess_type(filename)[0]
+            or "audio/wav"
+        )
+
+        response = gemini_client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=[
+                AUDIO_PROMPT,
+                types.Part.from_bytes(
+                    data=file_bytes,
+                    mime_type=mime_type,
+                ),
+            ],
+        )
+
+        return response.text.strip()
+
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 
+
+         
 def split_audio_content(
     text: str, chunk_size: int = 1000, chunk_overlap: int = 200
 ) -> list[str]:
@@ -436,7 +501,7 @@ def extract_video_content(
             str(tmp_audio_path), ac=1, ar=16000
         ).overwrite_output().run(quiet=True)
 
-        audio_text = _transcribe_audio_path(tmp_audio_path)
+        audio_text = extract_audio_content(tmp_audio_path.read_bytes(),tmp_audio_path.name,)
 
         frame_texts: list[str] = []
         frame_descriptions: list[str] = []
@@ -565,7 +630,7 @@ def process_video(uploaded_file):
         video_path = Path(tmp_video.name)
 
     transcript = extract_video_content(video_bytes, filename)
-    
+
     frames = _extract_video_frames(video_path, frame_interval=2.0)
 
     text_chunks = split_video_content(transcript)
