@@ -4,42 +4,45 @@ import uuid
 from dotenv import load_dotenv
 from Retrieval.qdrant_client import get_client
 from Utils.upload_utils import _upload_signature
+from Retrieval.retrieval import retrieve
+from Generation.generation import generate_answer
+from Ingestion.ingestion import process_audio, process_document, process_video, process_image
+from Retrieval.indexing import index_text_chunks, index_image_vectors
 
 
 load_dotenv()
 
 
-# Avoid macOS fork + native-library crashes when Streamlit reloads.
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
+
+GENERATION_TEMPERATURE = 0.4
 
 
 st.set_page_config(
     page_title="Multimodal RAG",
-    page_icon="🤖",
+    page_icon="◆",
     layout="wide",
 )
 
 CUSTOM_CSS = """
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <script src="https://cdn.tailwindcss.com"></script>
 <script>
-  // Tailwind design tokens for the hand-authored hero/console markup below.
-  // (Streamlit's own widgets don't expose class hooks, so they're themed
-  // with the matching CSS variables further down instead.)
   window.tailwind = window.tailwind || {};
   tailwind.config = {
     theme: {
       extend: {
         colors: {
-          ink:      { 950:'#131211', 900:'#1C1A17', 800:'#221F1B', 700:'#2E2A25' },
-          mist:     { 300:'#F3EFE9', 500:'#A39B8F', 700:'#6B655C' },
-          sky:      { DEFAULT:'#3FBEEB', strong:'#1E9CCB', soft:'rgba(63,190,235,0.14)' },
+          ink:    { 950:'#0A0B0F', 900:'#12131A', 800:'#171923', 700:'#1E212C' },
+          mist:   { 200:'#F5F6FA', 400:'#A8ADBD', 600:'#6B7080' },
+          accent: { DEFAULT:'#6C8CFF', strong:'#4E6FE0', soft:'rgba(108,140,255,0.12)' },
+          violet: { DEFAULT:'#A78BFA' },
         },
         fontFamily: {
-          display: ['"Space Grotesk"', 'sans-serif'],
+          display: ['"Plus Jakarta Sans"', 'sans-serif'],
           sans: ['Inter', 'sans-serif'],
           mono: ['"JetBrains Mono"', 'monospace'],
         },
@@ -50,24 +53,26 @@ CUSTOM_CSS = """
 
 <style>
 :root{
-  --bg:#131211;
-  --surface:#1C1A17;
-  --surface-raised:#221F1B;
-  --surface-hover:#28241F;
-  --border:#2E2A25;
-  --border-soft:#211E1A;
-  --text:#F3EFE9;
-  --text-soft:#A39B8F;
-  --text-faint:#6B655C;
+  --bg:#0A0B0F;
+  --surface:#12131A;
+  --surface-raised:#171923;
+  --surface-hover:#1D2029;
+  --border:#22252F;
+  --border-soft:#191B23;
+  --text:#F5F6FA;
+  --text-soft:#A8ADBD;
+  --text-faint:#5C6072;
 
-  --accent:#3FBEEB;
-  --accent-soft:#3FBEEB14;
-  --accent-strong:#1E9CCB;
+  --accent:#6C8CFF;
+  --accent-strong:#4E6FE0;
+  --accent-soft:#6C8CFF1F;
+  --violet:#A78BFA;
 }
 
 html, body, [data-testid="stAppViewContainer"], [data-testid="stHeader"]{
   background:
-    radial-gradient(900px 420px at 15% -12%, rgba(63,190,235,0.07), transparent 60%),
+    radial-gradient(1000px 480px at 12% -10%, rgba(108,140,255,0.09), transparent 62%),
+    radial-gradient(700px 380px at 92% 8%, rgba(167,139,250,0.06), transparent 60%),
     var(--bg) !important;
 }
 [data-testid="stHeader"]{ background:transparent !important; }
@@ -76,27 +81,51 @@ html, body, [data-testid="stAppViewContainer"], [data-testid="stHeader"]{
 * { font-family:'Inter', sans-serif; }
 
 .block-container{
-  padding-top:2.4rem;
-  padding-bottom:4rem;
-  max-width:1120px;
+  padding-top:2.6rem;
+  padding-bottom:8rem;
+  max-width:1160px;
 }
 
-/* ---------- Hero / minimal header (hand-authored Tailwind markup) ---------- */
-.hero-eyebrow{
-  letter-spacing:0.16em;
+/* ---------- Hero ---------- */
+.hero-section{
+  padding-bottom:1.2rem;
 }
-.temp-track{
-  background:var(--border-soft);
+.hero-badge{
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+  padding:6px 14px;
+  border-radius:999px;
+  background:var(--accent-soft);
+  border:1px solid rgba(108,140,255,0.25);
 }
-.temp-fill{
-  transition:width 0.35s ease, background-color 0.35s ease;
+.hero-badge-dot{
+  width:6px; height:6px; border-radius:50%;
+  background:var(--accent);
+  box-shadow:0 0 8px var(--accent);
 }
 
-/* legacy h1 fallback, kept minimal in case st.title is ever restored */
 h1{
-  font-family:'Space Grotesk', sans-serif !important;
-  font-weight:700 !important;
+  font-family:'Plus Jakarta Sans', sans-serif !important;
+  font-weight:800 !important;
   color:var(--text) !important;
+}
+
+.hero-title{
+  margin:0 0 8px 0;
+  line-height:1.08;
+}
+
+.hero-spacer{
+  height:8px;
+}
+
+.hero-subtitle{
+  margin:0;
+  color:var(--text-soft);
+  font-size:0.96rem;
+  max-width:720px;
+  line-height:1.7;
 }
 
 /* ---------- Sidebar ---------- */
@@ -105,75 +134,139 @@ h1{
   border-right:1px solid var(--border-soft) !important;
 }
 [data-testid="stSidebar"] .block-container{
-  padding-top:2.2rem;
-}
-[data-testid="stSidebar"] label p{
-  font-family:'JetBrains Mono', monospace !important;
-  font-size:0.72rem !important;
-  letter-spacing:0.08em !important;
-  text-transform:uppercase;
-  color:var(--text-soft) !important;
+  padding-top:2.4rem;
 }
 [data-testid="stSidebar"] [data-testid="stCaptionContainer"]{
   color:var(--text-faint) !important;
 }
-[data-testid="stSlider"] [data-baseweb="slider"] div[role="slider"]{
-  background:var(--accent) !important;
-  border-color:var(--accent) !important;
-  box-shadow:0 0 0 4px var(--accent-soft) !important;
-}
-[data-testid="stSlider"] [data-baseweb="slider"] > div > div{
-  background:var(--accent) !important;
-}
-[data-testid="stSlider"] [data-baseweb="slider"] > div:first-child{
-  background:var(--border) !important;
-}
-[data-testid="stTickBar"]{ display:none; }
 
-/* ---------- Upload columns (modality console cards) ---------- */
+.sidebar-brand{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  margin-bottom:6px;
+}
+.sidebar-brand-mark{
+  width:30px; height:30px;
+  border-radius:9px;
+  background:linear-gradient(135deg, var(--accent), var(--violet));
+  display:flex; align-items:center; justify-content:center;
+  font-family:'Plus Jakarta Sans', sans-serif;
+  font-weight:800;
+  font-size:0.85rem;
+  color:#0A0B0F;
+  flex-shrink:0;
+}
+.sidebar-brand-text{
+  font-family:'Plus Jakarta Sans', sans-serif;
+  font-weight:700;
+  font-size:0.95rem;
+  color:var(--text);
+  line-height:1.2;
+}
+.sidebar-brand-sub{
+  font-family:'JetBrains Mono', monospace;
+  font-size:0.66rem;
+  letter-spacing:0.08em;
+  color:var(--text-faint);
+  text-transform:uppercase;
+}
+
+.sidebar-divider{
+  height:1px;
+  background:var(--border-soft);
+  margin:20px 0;
+}
+
+.sidebar-section-title{
+  font-family:'JetBrains Mono', monospace;
+  font-size:0.66rem;
+  letter-spacing:0.1em;
+  text-transform:uppercase;
+  color:var(--text-faint);
+  margin-bottom:12px;
+}
+
+.pipeline-row{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  padding:8px 0;
+  font-size:0.82rem;
+  color:var(--text-soft);
+}
+.pipeline-dot{
+  width:6px; height:6px; border-radius:50%;
+  background:var(--text-faint);
+  flex-shrink:0;
+}
+.pipeline-dot.active{
+  background:var(--accent);
+  box-shadow:0 0 6px var(--accent);
+}
+
+.status-pill{
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  padding:5px 11px;
+  border-radius:999px;
+  background:var(--surface-raised);
+  border:1px solid var(--border);
+  font-family:'JetBrains Mono', monospace;
+  font-size:0.7rem;
+  color:var(--text-soft);
+  margin-top:4px;
+}
+.status-pill-dot{
+  width:6px; height:6px; border-radius:50%;
+}
+.status-pill-dot.ok{ background:#4ADE80; box-shadow:0 0 6px #4ADE80; }
+.status-pill-dot.idle{ background:var(--text-faint); }
+
+/* ---------- Upload section ---------- */
 div[data-testid="stHorizontalBlock"]{
-  gap:18px;
+  gap:20px;
+  align-items:stretch;
 }
 div[data-testid="stHorizontalBlock"] div[data-testid="column"]{
-  background:linear-gradient(180deg, var(--surface) 0%, var(--surface) 100%);
-  border:1px solid var(--border);
-  border-radius:16px;
-  padding:20px 18px 18px 18px;
-  transition:border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+  padding:0 0.25rem;
+  margin-top:0.35rem;
 }
-div[data-testid="stHorizontalBlock"] div[data-testid="column"]:hover{
-  border-color:var(--accent-strong);
-  box-shadow:0 8px 28px rgba(30,156,203,0.10);
-  transform:translateY(-1px);
+div[data-testid="stHorizontalBlock"] div[data-testid="column"] > div{
+  padding-top:0.35rem;
 }
 
 div[data-testid="column"] h3{
   font-family:'JetBrains Mono', monospace !important;
   font-weight:600 !important;
-  font-size:0.72rem !important;
-  letter-spacing:0.12em !important;
+  font-size:0.7rem !important;
+  letter-spacing:0.1em !important;
   text-transform:uppercase;
   color:var(--accent) !important;
-  margin-bottom:12px !important;
+  margin-bottom:14px !important;
   padding-bottom:0 !important;
+  display:flex;
+  align-items:center;
+  gap:8px;
 }
 
 [data-testid="stFileUploaderDropzone"]{
   background:var(--surface-raised) !important;
   border:1.5px dashed var(--border) !important;
-  border-radius:10px !important;
-  transition:border-color 0.15s ease, background 0.15s ease;
+  border-radius:12px !important;
+  transition:border-color 0.18s ease, background 0.18s ease;
 }
 [data-testid="stFileUploaderDropzone"]:hover{
   border-color:var(--accent) !important;
   background:var(--surface-hover) !important;
 }
 [data-testid="stFileUploaderDropzoneInstructions"] span{
-  font-size:0.82rem !important;
+  font-size:0.8rem !important;
   color:var(--text-soft) !important;
 }
 [data-testid="stFileUploaderDropzoneInstructions"] small{
-  font-size:0.7rem !important;
+  font-size:0.68rem !important;
   color:var(--text-faint) !important;
 }
 [data-testid="stFileUploaderDropzoneInstructions"] svg{
@@ -181,7 +274,7 @@ div[data-testid="column"] h3{
 }
 [data-testid="stFileUploader"] section button{
   font-family:'Inter', sans-serif !important;
-  font-size:0.76rem !important;
+  font-size:0.74rem !important;
   font-weight:500 !important;
   border:1px solid var(--border) !important;
   background:var(--surface-hover) !important;
@@ -190,33 +283,34 @@ div[data-testid="column"] h3{
 }
 [data-testid="stFileUploader"] [data-testid="stFileUploaderFile"]{
   background:var(--surface-raised) !important;
-  border-radius:8px !important;
+  border-radius:9px !important;
   border:1px solid var(--border) !important;
 }
 [data-testid="stFileUploaderFileName"]{
   color:var(--text) !important;
-  font-size:0.82rem !important;
+  font-size:0.8rem !important;
 }
 
-/* ---------- Alerts (st.success / st.error / st.info / st.warning) ---------- */
+/* ---------- Alerts ---------- */
 [data-testid="stAlert"]{
-  border-radius:12px !important;
+  border-radius:14px !important;
   border:1px solid var(--border) !important;
   background:var(--surface) !important;
-  padding:14px 18px !important;
-  margin-top:28px !important;
+  padding:16px 20px !important;
+  margin-top:26px !important;
 }
-[data-testid="stAlertContentSuccess"]{ color:#7FE9CD !important; }
 div[data-baseweb="notification"][kind="success"]{
   background:#0E241F !important;
   border:1px solid #145F52 !important;
+  border-radius:14px !important;
 }
 div[data-baseweb="notification"][kind="success"] *{
   color:#6EE7DB !important;
 }
 div[data-baseweb="notification"][kind="info"]{
-  background:#141B2C !important;
+  background:#12141F !important;
   border:1px solid var(--border) !important;
+  border-radius:14px !important;
 }
 div[data-baseweb="notification"][kind="info"] *{
   color:var(--text-soft) !important;
@@ -224,6 +318,7 @@ div[data-baseweb="notification"][kind="info"] *{
 div[data-baseweb="notification"][kind="error"]{
   background:#2A1518 !important;
   border:1px solid #6B2530 !important;
+  border-radius:14px !important;
 }
 div[data-baseweb="notification"][kind="error"] *{
   color:#F2A0AC !important;
@@ -231,16 +326,13 @@ div[data-baseweb="notification"][kind="error"] *{
 div[data-baseweb="notification"][kind="warning"]{
   background:#2A2310 !important;
   border:1px solid #6B5A1F !important;
+  border-radius:14px !important;
 }
 div[data-baseweb="notification"][kind="warning"] *{
   color:#F2D27A !important;
 }
 
-/* ---------- Bottom composer bar (form: text input + arrow submit) ---------- */
-.block-container{
-  padding-bottom:7.5rem !important;
-}
-
+/* ---------- Composer bar ---------- */
 [data-testid="stForm"]{
   position:fixed !important;
   top:auto !important;
@@ -249,28 +341,28 @@ div[data-baseweb="notification"][kind="warning"] *{
   left:0;
   right:0;
   z-index:999;
-  background:linear-gradient(to top, var(--bg) 65%, rgba(11,15,23,0));
+  background:linear-gradient(to top, var(--bg) 60%, rgba(10,11,15,0));
   border:none;
-  padding:18px 0 26px 0;
+  padding:20px 0 28px 0;
   display:flex;
   justify-content:center;
 }
 [data-testid="stForm"] > div{
-  max-width:1120px;
+  max-width:1160px;
   width:92%;
   margin:0 auto;
   background:var(--surface);
   border:1px solid var(--border);
-  border-radius:30px;
-  padding:6px 6px 6px 22px;
-  box-shadow:0 12px 30px rgba(0,0,0,0.5);
+  border-radius:20px;
+  padding:8px 8px 8px 24px;
+  box-shadow:0 16px 40px rgba(0,0,0,0.55);
   display:flex;
   align-items:center;
-  transition:border-color 0.15s ease;
+  transition:border-color 0.18s ease, box-shadow 0.18s ease;
 }
 [data-testid="stForm"] > div:focus-within{
   border-color:var(--accent);
-  box-shadow:0 12px 30px rgba(0,0,0,0.5), 0 0 0 3px rgba(63,190,235,0.16);
+  box-shadow:0 16px 40px rgba(0,0,0,0.55), 0 0 0 3px rgba(108,140,255,0.16);
 }
 
 [data-testid="stForm"] [data-testid="stTextInput"]{ flex:1; }
@@ -282,9 +374,9 @@ div[data-baseweb="notification"][kind="warning"] *{
   border:none !important;
   background:transparent !important;
   color:var(--text) !important;
-  font-size:0.96rem !important;
+  font-size:0.98rem !important;
   box-shadow:none !important;
-  padding:12px 0 !important;
+  padding:14px 0 !important;
 }
 [data-testid="stForm"] input::placeholder{
   color:var(--text-faint) !important;
@@ -292,41 +384,61 @@ div[data-baseweb="notification"][kind="warning"] *{
 [data-testid="stForm"] input:focus{ box-shadow:none !important; }
 
 [data-testid="stForm"] button{
-  border-radius:50% !important;
-  width:42px !important;
-  height:42px !important;
-  min-height:42px !important;
-  background:var(--accent) !important;
+  border-radius:14px !important;
+  width:46px !important;
+  height:46px !important;
+  min-height:46px !important;
+  background:linear-gradient(135deg, var(--accent), var(--accent-strong)) !important;
   border:none !important;
-  color:#0A2530 !important;
-  font-size:1.05rem !important;
+  color:#0A0B0F !important;
+  font-size:1.1rem !important;
   display:flex;
   align-items:center;
   justify-content:center;
   transition:filter 0.15s ease, transform 0.1s ease;
 }
 [data-testid="stForm"] button:hover{
-  filter:brightness(1.08);
-  transform:translateY(-1px);
+  filter:brightness(1.1);
+  transform:translateY(-1px) scale(1.02);
 }
 [data-testid="stForm"] button p{ margin:0 !important; }
 
-/* ---------- Answer output ---------- */
-.block-container h3{
-  font-family:'Inter', sans-serif !important;
-  font-weight:600 !important;
-  font-size:1.05rem !important;
-  color:var(--text) !important;
-  margin-top:32px !important;
-  margin-bottom:14px !important;
-  padding-bottom:12px !important;
-  border-bottom:1px solid var(--border-soft) !important;
+/* ---------- Answer card ---------- */
+.answer-card{
+  margin-top:34px;
+  background:var(--surface);
+  border:1px solid var(--border);
+  border-radius:18px;
+  padding:26px 28px;
+}
+.answer-card-header{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  margin-bottom:16px;
+  padding-bottom:14px;
+  border-bottom:1px solid var(--border-soft);
+}
+.answer-card-icon{
+  width:26px; height:26px;
+  border-radius:8px;
+  background:var(--accent-soft);
+  display:flex; align-items:center; justify-content:center;
+  color:var(--accent);
+  font-size:0.75rem;
+  flex-shrink:0;
+}
+.answer-card-title{
+  font-family:'Plus Jakarta Sans', sans-serif;
+  font-weight:700;
+  font-size:0.95rem;
+  color:var(--text);
 }
 
 .block-container [data-testid="stMarkdownContainer"] p{
   color:var(--text) !important;
   font-size:0.98rem !important;
-  line-height:1.7 !important;
+  line-height:1.75 !important;
 }
 
 /* ---------- Spinners ---------- */
@@ -341,62 +453,20 @@ div[data-baseweb="notification"][kind="warning"] *{
 st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
 
 
-with st.sidebar:
-    st.markdown(
-        '<div class="hero-eyebrow font-mono text-[11px] uppercase text-sky mb-5">Model Settings</div>',
-        unsafe_allow_html=True,
-    )
-    temperature = st.slider(
-        "Response Temperature",
-        min_value=0.0,
-        max_value=1.0,
-        value=st.session_state.get("temperature", 0.6),
-        step=0.05,
-        key="temperature",
-        help="Lower keeps answers precise and grounded in the retrieved chunks. "
-             "Higher lets the model phrase and explore more freely.",
-    )
-    if temperature < 0.35:
-        temp_label = "Precise"
-    elif temperature < 0.7:
-        temp_label = "Balanced"
-    else:
-        temp_label = "Exploratory"
-    st.caption(f"{temp_label} · applied to the next answer generated")
-
-
-def _lerp_hex(c1: str, c2: str, t: float) -> str:
-    """Interpolate between two hex colors for the temperature indicator."""
-    c1, c2 = c1.lstrip("#"), c2.lstrip("#")
-    r1, g1, b1 = int(c1[0:2], 16), int(c1[2:4], 16), int(c1[4:6], 16)
-    r2, g2, b2 = int(c2[0:2], 16), int(c2[2:4], 16), int(c2[4:6], 16)
-    r = round(r1 + (r2 - r1) * t)
-    g = round(g1 + (g2 - g1) * t)
-    b = round(b1 + (b2 - b1) * t)
-    return f"#{r:02X}{g:02X}{b:02X}"
-
-
-_temp_color = _lerp_hex("#6B655C", "#3FBEEB", temperature)
-
-HERO_HTML = f"""
-<div class="w-full pt-2 pb-9 border-b border-[#221F1B]">
-  <div class="hero-eyebrow font-mono text-[11px] uppercase text-sky/90 mb-4">
-    Multimodal Retrieval Engine
+HERO_HTML = """
+<div class="hero-section w-full pt-1 pb-9 border-b border-[#191B23]">
+  <div class="hero-badge mb-5">
+    <span class="hero-badge-dot"></span>
+    <span class="font-mono text-[10.5px] uppercase tracking-[0.12em] text-accent">Infinity AI | Multi-modal RAG</span>
   </div>
-  <h1 class="font-display text-4xl md:text-[2.65rem] font-semibold text-mist-300 leading-[1.1] tracking-tight max-w-2xl">
-    Ask anything across documents, audio, video &amp; <span class="text-sky">images</span>
+  <h1 class="hero-title text-4xl sm:text-5xl lg:text-6xl leading-tight">
+    Infinity AI | Multi-modal RAG
   </h1>
-  <p class="mt-4 text-[0.95rem] text-mist-500 max-w-xl leading-relaxed">
+  <div class="hero-spacer"></div>
+  <p class="hero-subtitle">
     Drop in source material below and query it in natural language &mdash; every
     modality is embedded, indexed, and retrieved through one unified pipeline.
   </p>
-
-  <div class="mt-7 flex items-center gap-3">
-    <div class="temp-track w-32 h-1 rounded-full overflow-hidden">
-      <div class="temp-fill h-full rounded-full" style="width:{temperature * 100:.0f}%; background-color:{_temp_color};"></div>
-    </div>
-    <span class="font-mono text-[11px] text-mist-700">temp {temperature:.2f} &middot; {temp_label.lower()}</span>
-  </div>
 </div>
 """
 
@@ -413,150 +483,141 @@ if "indexed_chunk_count" not in st.session_state:
     st.session_state.indexed_chunk_count = 0
 
 
-
 DOCUMENT_TYPES = ["pdf", "docx", "pptx", "xlsx", "xls", "csv", "tsv", "txt", "md", "json"]
 AUDIO_TYPES = ["mp3", "wav", "m4a", "flac", "ogg"]
 VIDEO_TYPES = ["mp4", "mov", "avi", "mkv", "webm"]
 IMAGE_TYPES = ["jpg", "jpeg", "png", "webp", "gif", "bmp", "tiff", "tif"]
 
 
-col_pdf, col_audio, col_video ,col_image= st.columns(4)
+upload_container = st.container()
+with upload_container:
+    col_left, col_mid_left, col_mid_right, col_right = st.columns([1, 1, 1, 1], gap="large")
 
-with col_pdf:
-    st.subheader("[ DOC ]")
-    document_file = st.file_uploader(
-        "Upload a Document",
-        type=DOCUMENT_TYPES,
-        key="document_uploader",
-    )
+    with col_left:
+        st.subheader("[ DOC ]")
+        document_file = st.file_uploader(
+            "Upload a Document",
+            type=DOCUMENT_TYPES,
+            key="document_uploader",
+        )
 
-with col_audio:
-    st.subheader("[ AUD ]")
-    audio_file = st.file_uploader(
-        "Upload an audio file",
-        type=AUDIO_TYPES,
-        key="audio_uploader",
-    )
+    with col_mid_left:
+        st.subheader("[ AUD ]")
+        audio_file = st.file_uploader(
+            "Upload an audio file",
+            type=AUDIO_TYPES,
+            key="audio_uploader",
+        )
 
-with col_video:
-    st.subheader("[ VID ]")
-    video_file = st.file_uploader(
-        "Upload a video file",
-        type=VIDEO_TYPES,
-        key="video_uploader",
+    with col_mid_right:
+        st.subheader("[ VID ]")
+        video_file = st.file_uploader(
+            "Upload a video file",
+            type=VIDEO_TYPES,
+            key="video_uploader",
+        )
 
-    )
+    with col_right:
+        st.subheader("[ IMG ]")
+        image_file = st.file_uploader(
+            "Upload an Image",
+            type=IMAGE_TYPES,
+            key="image_uploader",
+        )
 
-
-with col_image:
-    st.subheader("[ IMG ]")
-    image_file = st.file_uploader(
-        "Upload an Image",
-        type=IMAGE_TYPES,
-        key= "image_uploader"
-    )
- 
 any_uploaded = document_file or audio_file or video_file or image_file
-upload_signature = _upload_signature(document_file, audio_file, video_file , image_file)
+upload_signature = _upload_signature(document_file, audio_file, video_file, image_file)
 
 
 if any_uploaded and st.session_state.get("indexed_signature") != upload_signature:
-        st.session_state["current_document_id"] = str(uuid.uuid4())
+    st.session_state["current_document_id"] = str(uuid.uuid4())
 
-        try:
-            client = get_client()
-        except ValueError as exc:
-            st.error(str(exc))
-            st.info(
-                "Find your cluster URL in the Qdrant Cloud dashboard under **Cluster Details**. "
-                "For local development, run `docker run -p 6333:6333 qdrant/qdrant` "
-                "and leave `QDRANT_URL` unset."
+    try:
+        client = get_client()
+    except ValueError as exc:
+        st.error(str(exc))
+        st.info(
+            "Find your cluster URL in the Qdrant Cloud dashboard under **Cluster Details**. "
+            "For local development, run `docker run -p 6333:6333 qdrant/qdrant` "
+            "and leave `QDRANT_URL` unset."
+        )
+        st.stop()
+
+    total_chunks = 0
+    with st.spinner("Processing and indexing uploaded files..."):
+        if document_file:
+            document_chunks = process_document(document_file)
+            total_chunks += index_text_chunks(
+                client,
+                document_chunks["text_chunks"],
+                modality="document",
+                source=document_file.name,
+                document_id=st.session_state["current_document_id"],
             )
-            st.stop()
 
-        try:
-            from Ingestion.ingestion import process_audio, process_document, process_video, process_image
-            from Retrieval.indexing import index_text_chunks, index_image_vectors
-        except Exception as exc:
-            st.error(f"Could not initialize the ingestion pipeline: {exc}")
-            st.stop()
+        if audio_file:
+            audio_chunks = process_audio(audio_file)
+            total_chunks += index_text_chunks(
+                client,
+                audio_chunks["text_chunks"],
+                modality="audio",
+                source=audio_file.name,
+                document_id=st.session_state["current_document_id"],
+            )
 
-        total_chunks = 0
-        with st.spinner("Processing and indexing uploaded files..."):
-            if document_file:
-                document_chunks = process_document(document_file)
-                total_chunks += index_text_chunks(
+            if audio_chunks.get("images"):
+                index_image_vectors(
                     client,
-                    document_chunks["text_chunks"],
-                    modality="document",
-                    source=document_file.name,
-                    document_id=st.session_state["current_document_id"],
-                )
-
-            if audio_file:
-                audio_chunks = process_audio(audio_file)
-                total_chunks += index_text_chunks(
-                    client,
-                    audio_chunks["text_chunks"],
+                    images=audio_chunks["images"],
+                    descriptions=audio_chunks.get("image_descriptions", []),
                     modality="audio",
                     source=audio_file.name,
                     document_id=st.session_state["current_document_id"],
                 )
 
-                if audio_chunks.get("images"):
-                    index_image_vectors(
-                        client,
-                        images=audio_chunks["images"],
-                        descriptions=audio_chunks.get("image_descriptions", []),
-                        modality="audio",
-                        source=audio_file.name,
-                        document_id=st.session_state["current_document_id"],
-                    )
+        if video_file:
+            video_chunks = process_video(video_file)
 
-            if video_file:
-                video_chunks = process_video(video_file)
+            total_chunks += index_text_chunks(
+                client,
+                video_chunks["text_chunks"],
+                modality="video",
+                source=video_file.name,
+                document_id=st.session_state["current_document_id"],
+            )
 
-                total_chunks += index_text_chunks(
+            if video_chunks.get("images"):
+                index_image_vectors(
                     client,
-                    video_chunks["text_chunks"],
+                    images=video_chunks["images"],
+                    descriptions=video_chunks.get("image_descriptions", []),
                     modality="video",
                     source=video_file.name,
                     document_id=st.session_state["current_document_id"],
                 )
 
-                if video_chunks.get("images"):
-                    index_image_vectors(
-                        client,
-                        images=video_chunks["images"],
-                        descriptions=video_chunks.get("image_descriptions", []),
-                        modality="video",
-                        source=video_file.name,
-                        document_id=st.session_state["current_document_id"],
-                    )
+        if image_file:
+            image_data = process_image(image_file)
 
-            if image_file:
-                image_data = process_image(image_file)
+            total_chunks += index_text_chunks(
+                client,
+                [image_data["description"]],
+                modality="image",
+                source=image_file.name,
+                document_id=st.session_state["current_document_id"],
+            )
 
-                total_chunks += index_text_chunks(
-                    client,
-                    [image_data["description"]],
-                    modality="image",
-                    source=image_file.name,
-                    document_id=st.session_state["current_document_id"],
-                )
+            index_image_vectors(
+                client,
+                images=[image_data["image"]],
+                descriptions=[image_data["description"]],
+                modality="image",
+                source=image_file.name,
+                document_id=st.session_state["current_document_id"],
+            )
 
-                index_image_vectors(
-                    client,
-                    images=[image_data["image"]],
-                    descriptions=[image_data["description"]],
-                    modality="image",
-                    source=image_file.name,
-                    document_id=st.session_state["current_document_id"],
-                )
-
-        st.session_state.indexed_signature = upload_signature
-        st.session_state.indexed_chunk_count = total_chunks
-
+    st.session_state.indexed_signature = upload_signature
+    st.session_state.indexed_chunk_count = total_chunks
 
 
 if any_uploaded and st.session_state.get("indexed_chunk_count", 0) > 0:
@@ -584,13 +645,6 @@ if submitted and question:
         st.stop()
 
     try:
-        from Retrieval.retrieval import retrieve
-        from Generation.generation import generate_answer
-    except Exception as exc:
-        st.error(f"Could not load the retrieval/generation modules: {exc}")
-        st.stop()
-
-    try:
         with st.spinner("Retrieving relevant information..."):
             results = retrieve(
                 query=question,
@@ -614,15 +668,19 @@ if submitted and question:
             accepts_temperature = False
 
         if accepts_temperature:
-            gen_kwargs["temperature"] = st.session_state.get("temperature", 0.6)
+            gen_kwargs["temperature"] = GENERATION_TEMPERATURE
 
         answer = generate_answer(**gen_kwargs)
 
-        if not accepts_temperature:
-            st.caption(
-                "⚠️ The temperature slider is set, but `generate_answer()` doesn't accept a "
-                "`temperature` argument yet — see the note below to wire it up."
-            )
-
-    st.markdown("### Answer")
+    st.markdown(
+        """
+        <div class="answer-card">
+            <div class="answer-card-header">
+                <div class="answer-card-icon">◆</div>
+                <div class="answer-card-title">Answer</div>
+            </div>
+        """,
+        unsafe_allow_html=True,
+    )
     st.write(answer)
+    st.markdown("</div>", unsafe_allow_html=True)
