@@ -30,3 +30,9 @@ def get_secret(name: str, default: Optional[str] = None) -> Optional[str]:
         pass
 
     return default
+
+
+GROQ_API_KEY = get_secret("GROQ_API_KEY")
+QDRANT_URL = get_secret("QDRANT_URL")
+QDRANT_API_KEY = get_secret("QDRANT_API_KEY")
+GEMINI_API_KEY = get_secret("GEMINI_API_KEY")

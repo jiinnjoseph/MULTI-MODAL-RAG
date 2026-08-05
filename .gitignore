@@ -9,3 +9,7 @@
 # python cache :
 
 __pycache__
+
+# Streamlit secrets :
+
+secrets.toml
