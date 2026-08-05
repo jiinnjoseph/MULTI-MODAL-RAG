@@ -5,7 +5,7 @@ from qdrant_client import QdrantClient
 from qdrant_client.http import models as qmodels
 from Embeddings.embeddings import embed_text_query
 from Embeddings.embeddings import embed_text_for_image_search
-from Retrieval.qdrant_client import get_client
+from Retrieval.qdrant_service import get_client
 
 
 Modality = Literal["document", "image", "audio", "video", "all"]

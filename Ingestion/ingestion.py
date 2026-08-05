@@ -1,7 +1,7 @@
 from __future__ import annotations
 import ssl
 import tempfile
-import base64
+import os
 import streamlit as st
 import cv2
 import pandas as pd
@@ -106,7 +106,8 @@ Return:
 If there is no speech, state that clearly and describe the audio instead.
 """
 
-_GROQ_VISION_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct"
+GEMINI_VISION_MODEL ="gemini-3.5-flash"
+_GEMINI_AUDIO_MODEL = "gemini-3.5-flash-lite"
 
 
 @st.cache_resource
@@ -126,31 +127,27 @@ def _describe_image(
     media_type: str = "image/png",
     prompt: str = _RAG_PROMPT,
 ) -> str:
-    image_b64 = base64.b64encode(img_bytes).decode("utf-8")
 
-    response = _get_groq_client().chat.completions.create(
-        model=_GROQ_VISION_MODEL,
-        messages=[
-            {
-                "role": "user",
-                "content": [
-                    {
-                        "type": "text",
-                        "text": prompt.strip(),
-                    },
-                    {
-                        "type": "image_url",
-                        "image_url": {
-                            "url": f"data:{media_type};base64,{image_b64}"
-                        },
-                    },
-                ],
-            }
-        ],
-        temperature=0,
-    )
+    suffix = _VISION_MEDIA_TYPES.get(Path(media_type).suffix.lower(), ".png")
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as f:
+        f.write(img_bytes)
+        temp_path = f.name
 
-    return response.choices[0].message.content.strip()
+    try:
+        uploaded = _get_gemini_client().files.upload(file=temp_path)
+
+        response = _get_gemini_client().models.generate_content(
+            model=GEMINI_VISION_MODEL,
+            contents=[
+                prompt.strip(),
+                uploaded,
+            ],
+        )
+
+        return response.text.strip()
+
+    finally:
+        os.remove(temp_path)
 
 
 def _pil_to_png_bytes(img: Image.Image) -> bytes:
@@ -453,7 +450,7 @@ def extract_audio_content(file_bytes: bytes, filename: str) -> str:
         )
 
         response = gemini_client.models.generate_content(
-            model="gemini-2.5-flash",
+            model=_GEMINI_AUDIO_MODEL,
             contents=[
                 AUDIO_PROMPT,
                 types.Part.from_bytes(

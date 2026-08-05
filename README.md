@@ -1,30 +1,69 @@
 # Multimodal RAG Assistant
 
-A Streamlit-based multimodal Retrieval-Augmented Generation (RAG) application that lets you upload documents, images, audio, and video, extract meaning from them, index the content into Qdrant, and ask questions about the uploaded context.
+This project is a Streamlit-based multimodal Retrieval-Augmented Generation (RAG) application. It lets you upload documents, images, audio, and video, extract meaningful content from them, index that content into Qdrant, and then ask questions about the uploaded materials in natural language.
 
-This project combines:
+The app combines:
 - document parsing and chunking
 - audio transcription and description
-- video frame extraction and OCR
+- video frame extraction and analysis
 - image description and visual embeddings
 - semantic retrieval with Qdrant
-- answer generation with an LLM
+- grounded answer generation with an LLM
 
 ---
 
 ## What this project does
 
-The app provides a single interface where you can:
-1. Upload one or more media files.
-2. Extract text, transcripts, visual descriptions, and frame-level content.
-3. Embed and store the content in Qdrant.
-4. Ask natural language questions and receive grounded answers based on the uploaded materials.
+The application provides a single workflow for working with mixed media:
 
-It is designed for use cases such as:
-- searching through PDFs, presentations, spreadsheets, and text files
+1. Upload one or more supported files.
+2. Extract content such as text, transcripts, OCR, image descriptions, and video frame summaries.
+3. Convert that content into embeddings and store it in Qdrant.
+4. Ask questions and receive answers grounded in the uploaded context.
+
+Typical use cases include:
+- searching through PDF, DOCX, PPTX, spreadsheet, and text documents
 - asking questions about uploaded images
-- analyzing audio content and extracting transcripts
-- exploring video content through frame descriptions and OCR
+- analyzing audio recordings and extracting transcripts
+- exploring video files through sampled frames and descriptions
+
+---
+
+## Supported input types
+
+### Documents
+- PDF
+- DOCX
+- PPTX
+- XLSX
+- XLS
+- CSV
+- TSV
+- TXT
+- MD
+- JSON
+
+### Audio
+- MP3
+- WAV
+- M4A
+
+### Video
+- MP4
+- MKV
+- MOV
+- AVI
+- WEBM
+
+### Images
+- JPG
+- JPEG
+- PNG
+- WEBP
+- GIF
+- BMP
+- TIFF
+- TIF
 
 ---
 
@@ -32,87 +71,115 @@ It is designed for use cases such as:
 
 ```text
 .
-├── app.py                     # Streamlit frontend and app workflow
+├── app.py                     # Streamlit UI and main application flow
 ├── requirements.txt           # Python dependencies
-├── yolov8n.pt                 # YOLO object detection model weights
+├── packages.txt               # OS-level packages needed by the pipeline
+├── yolov8n.pt                 # YOLO model weights used for video/image analysis
 ├── Embeddings/                # Text and image embedding logic
 ├── Generation/                # LLM answer generation
-├── Ingestion/                 # Content extraction and preprocessing
+├── Ingestion/                 # File parsing, extraction, transcription, and chunking
 ├── Retrieval/                 # Qdrant client, indexing, and retrieval logic
-├── Utils/                     # Upload helpers
-└── qdrant_storage/            # Local Qdrant storage directory
+├── Utils/                     # Upload helpers and secret handling
+├── qdrant_storage/            # Local Qdrant storage directory
+└── env/                       # Example local Python environment
 ```
 
 ### Main modules
 - [app.py](app.py): UI, upload handling, indexing trigger, query submission, and answer display
-- [Ingestion/ingestion.py](Ingestion/ingestion.py): extraction for documents, images, audio, and video
-- [Embeddings/embeddings.py](Embeddings/embeddings.py): text embeddings with BGE and image embeddings with CLIP
-- [Retrieval/indexing.py](Retrieval/indexing.py): vector indexing into Qdrant
+- [Ingestion/ingestion.py](Ingestion/ingestion.py): extraction logic for documents, images, audio, and video
+- [Embeddings/embeddings.py](Embeddings/embeddings.py): BGE text embeddings and CLIP image embeddings
+- [Retrieval/indexing.py](Retrieval/indexing.py): indexing chunks and image vectors into Qdrant
 - [Retrieval/retrieval.py](Retrieval/retrieval.py): similarity search and retrieval logic
-- [Generation/generation.py](Generation/generation.py): answer generation from retrieved context
+- [Generation/generation.py](Generation/generation.py): grounded answer generation from retrieved context
 
 ---
 
-## Features
+## How the pipeline works
 
-### Supported input types
-- Documents: PDF, DOCX, PPTX, XLSX, XLS, CSV, TSV, TXT, MD, JSON
-- Audio: MP3, WAV, M4A, FLAC, OGG
-- Video: MP4, MOV, AVI, MKV, WEBM
-- Images: JPG, JPEG, PNG, WEBP, GIF, BMP, TIFF, TIF
+The app follows a complete RAG workflow:
 
-### Included capabilities
-- OCR-style text extraction from images and video frames
-- Image understanding with vision models
-- Audio transcription and summarization-style analysis
-- Video frame sampling and description
-- Hybrid retrieval from text and image vector spaces
-- Grounded answer generation using retrieved context only
+### 1. Upload and classify
+The Streamlit interface accepts one or more files. Each upload is classified by type: document, image, audio, or video.
+
+### 2. Ingest and extract content
+Depending on the file type, the ingestion pipeline performs different extraction steps:
+- Documents are parsed with tools such as PyPDF, python-docx, python-pptx, and pandas.
+- Images are described with a vision-capable model and can also be OCR-processed.
+- Audio is transcribed using Whisper.
+- Video is sampled into frames and those frames are analyzed for descriptions and OCR-like content.
+
+### 3. Chunk and embed
+The extracted content is split into manageable chunks and converted into vector embeddings.
+- Text content uses BGE-based embeddings.
+- Image and video frame content uses CLIP-based embeddings.
+
+### 4. Index into Qdrant
+The embeddings are stored in Qdrant in two collections:
+- rag_text for text and semantic chunk retrieval
+- rag_image for visual embeddings used for image/video matching
+
+### 5. Retrieve and answer
+When you submit a question:
+- the system retrieves relevant chunks and/or images from Qdrant
+- the retrieved context is passed to the LLM
+- the model generates a grounded answer based only on the uploaded content
 
 ---
 
-## Tech stack
+## Requirements
 
+### Software
 - Python 3.10+
-- Streamlit for the web UI
-- Qdrant for vector storage and retrieval
-- Sentence Transformers for text embeddings
-- CLIP for image embeddings
-- YOLO for object detection in video frames
-- Groq and Google Gemini for content understanding and answer generation
-- PyPDF, python-docx, python-pptx, pandas, Pillow, ffmpeg, and other utilities for preprocessing
+- Docker (recommended for local Qdrant)
+- Streamlit
+- ffmpeg
+- Tesseract OCR
 
----
+### External services
+You will need API access for the following services:
+- Groq
+- Google Gemini
 
-## Prerequisites
-
-Before running the project, make sure you have:
-- Python installed
-- A running Qdrant instance
-- API keys for the services used by the app
-- Tesseract installed if OCR-based image extraction is important
-
-### Qdrant
-You can run Qdrant locally with Docker:
+### System packages
+The repository includes [packages.txt](packages.txt) for Linux environments. On macOS, the equivalent install steps are usually:
 
 ```bash
-docker run -p 6333:6333 qdrant/qdrant
-```
-
-If you use a remote Qdrant cloud cluster, set the connection URL accordingly.
-
-### Tesseract (for OCR)
-On macOS:
-
-```bash
-brew install tesseract
+brew install ffmpeg tesseract
 ```
 
 ---
 
-## Environment configuration
+## Environment setup
 
-Create a `.env` file in the project root with the following variables:
+### 1. Clone the repository
+
+```bash
+git clone <your-repo-url>
+cd MULTI-MODAL
+```
+
+### 2. Create and activate a virtual environment
+You can use the workspace environment already included in [env](env), or create your own:
+
+```bash
+source env/bin/activate
+```
+
+If you prefer to create a fresh environment instead:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+### 3. Install Python dependencies
+
+```bash
+pip install -r requirements.txt
+```
+
+### 4. Configure environment variables
+Create a file named .env in the project root with the following values:
 
 ```env
 QDRANT_URL=http://localhost:6333
@@ -120,93 +187,93 @@ GROQ_API_KEY=your_groq_api_key
 GEMINI_API_KEY=your_gemini_api_key
 ```
 
-If you are using Qdrant Cloud, replace the URL with your cluster endpoint.
+If you are using Streamlit Cloud or another hosted environment, you can store the same values in the platform secrets manager instead of a local .env file.
 
----
+### 5. Start Qdrant
+A local Qdrant instance is required for indexing and retrieval.
 
-## Installation
-
-1. Clone the repository and navigate to the project folder.
-2. Create and activate a virtual environment (recommended).
-3. Install the dependencies:
+With Docker:
 
 ```bash
-pip install -r requirements.txt
+docker run -p 6333:6333 qdrant/qdrant
 ```
 
-If you are using the workspace virtual environment already present in this project, you can use its Python binary directly.
+If you are using Qdrant Cloud, replace the URL in your environment variables with the remote endpoint.
 
 ---
 
 ## Running the app
 
-Start the Streamlit application with:
+Start the application with:
 
 ```bash
 streamlit run app.py
 ```
 
-Then open the local URL shown by Streamlit in your browser.
+Then open the local Streamlit URL that appears in the terminal.
 
 ---
 
-## How the app works
+## Usage workflow
 
-### 1. Upload content
-The Streamlit interface lets you upload a document, audio file, video file, or image.
+1. Launch the app.
+2. Upload one or more supported files.
+3. Wait for the indexing step to complete.
+4. Enter a question in the prompt area.
+5. Review the generated answer, which is based on the retrieved content from your uploaded files.
 
-### 2. Ingest and extract
-The ingestion pipeline reads the uploaded content and extracts:
-- text from documents
-- transcripts from audio/video
-- OCR and descriptions from images/video frames
-
-### 3. Chunk and index
-The extracted content is split into chunks and embedded using:
-- BGE-based text embeddings for text/chunk retrieval
-- CLIP-based image embeddings for visual similarity search
-
-These vectors are stored in Qdrant in two collections:
-- `rag_text` for text-based embeddings
-- `rag_image` for visual embeddings
-
-### 4. Retrieve and answer
-When you ask a question:
-- the app searches the indexed vectors for relevant content
-- the retrieved context is passed to an LLM
-- the model generates an answer grounded in the uploaded material
+Example flow:
+- Upload a PDF report and ask, “What are the key findings?”
+- Upload an image and ask, “What objects or text are visible?”
+- Upload audio and ask for a summary or transcript-based explanation
 
 ---
 
-## Example workflow
+## Important implementation notes
 
-1. Upload a PDF report.
-2. Ask: “What are the key findings in this document?”
-3. The app retrieves the matching sections and generates an answer.
-4. Upload an image or video and ask questions about what appears in it.
+- The app uses two vector collections in Qdrant: one for text retrieval and one for visual retrieval.
+- The indexing step creates a document-level identifier so uploads can be tracked and queried together.
+- The answer generator is grounded and should only rely on retrieved context, not invented facts.
+- Large files, long videos, and large batches of uploads may take longer to process.
+
+---
+
+## Troubleshooting
+
+### Qdrant connection errors
+If the app cannot reach Qdrant:
+- confirm that Qdrant is running
+- verify that QDRANT_URL points to the correct address
+- check that port 6333 is open if you are using the local Docker container
+
+### Missing API keys
+If answers do not generate:
+- confirm that GEMINI_API_KEY and GROQ_API_KEY are available
+- check your local .env file or your cloud secrets configuration
+
+### OCR and vision issues
+If image or video extraction seems poor:
+- ensure Tesseract is installed
+- ensure ffmpeg is installed and available in your PATH
+- use clearer source files when possible
+
+### Dependency problems
+If the app fails on startup:
+- recreate the virtual environment
+- reinstall dependencies with pip install -r requirements.txt
+- verify that Python and pip are using the intended environment
 
 ---
 
 ## Notes and limitations
 
-- The app depends on external services and models, so valid API keys and network access are required.
-- Large files or long videos may take more time to process.
-- Model quality depends on the quality of the uploaded media and the underlying LLM/vision services.
-- OCR quality varies with image clarity and formatting.
-
----
-
-## Future improvements
-
-Possible next steps for this project include:
-- adding a chat history experience
-- supporting multi-file batch ingestion
-- improving metadata filtering and document-level search
-- adding a more polished admin/debug interface
-- supporting local-only inference options for offline use
+- The quality of results depends on the quality of the uploaded content and the underlying models.
+- OCR quality can vary for blurry, low-resolution, or heavily formatted images.
+- Long videos and large documents may take more time to process.
+- The app relies on external APIs and therefore requires network access and valid credentials.
 
 ---
 
 ## License
 
-This project does not currently include a license file. If you plan to reuse or redistribute it, add an appropriate license before sharing it publicly.
+No license file is currently included in the repository. If you plan to reuse or redistribute this project, add an appropriate license before sharing it publicly.

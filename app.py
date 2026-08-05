@@ -2,7 +2,7 @@ import os
 import streamlit as st
 import uuid
 from dotenv import load_dotenv
-from Retrieval.qdrant_client import get_client
+from Retrieval.qdrant_service import get_client
 from Utils.upload_utils import _upload_signature
 from Retrieval.retrieval import retrieve
 from Generation.generation import generate_answer
@@ -457,10 +457,10 @@ HERO_HTML = """
 <div class="hero-section w-full pt-1 pb-9 border-b border-[#191B23]">
   <div class="hero-badge mb-5">
     <span class="hero-badge-dot"></span>
-    <span class="font-mono text-[10.5px] uppercase tracking-[0.12em] text-accent">Infinity AI | Multi-modal RAG</span>
+    <span class="font-mono text-[5.5px] uppercase tracking-[0.12em] text-accent"> Infinity | Multi-modal RAG</span>
   </div>
   <h1 class="hero-title text-4xl sm:text-5xl lg:text-6xl leading-tight">
-    Infinity AI | Multi-modal RAG
+    Infinity  | Multi-modal RAG
   </h1>
   <div class="hero-spacer"></div>
   <p class="hero-subtitle">

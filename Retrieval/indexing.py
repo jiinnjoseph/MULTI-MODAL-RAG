@@ -4,7 +4,7 @@ import uuid
 from qdrant_client import QdrantClient
 from qdrant_client.http import models as qmodels
 from PIL import Image
-from Retrieval.qdrant_client import get_client
+from Retrieval.qdrant_service import get_client
 from Embeddings.embeddings import CLIP_EMBED_DIM, TEXT_EMBED_DIM, embed_text, embed_images
 from Retrieval.retrieval import DEFAULT_IMAGE_COLLECTION, DEFAULT_TEXT_COLLECTION
 
@@ -32,6 +32,18 @@ def ensure_collections(client: QdrantClient) -> None:
                 distance=qmodels.Distance.COSINE,
             ),
         )
+
+    for collection in [DEFAULT_TEXT_COLLECTION, DEFAULT_IMAGE_COLLECTION]:
+        for field in ["modality", "document_id"]:
+            try:
+                client.create_payload_index(
+                    collection_name=collection,
+                    field_name=field,
+                    field_schema=qmodels.PayloadSchemaType.KEYWORD,
+                )
+            except Exception:
+                pass
+
 
 def _point_id(source: str, modality: str, chunk_index: int) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"{source}:{modality}:{chunk_index}"))
