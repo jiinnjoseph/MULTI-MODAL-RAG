@@ -15,9 +15,3 @@ def get_client():
     timeout = 60
     
     return QdrantClient(url=url, api_key=api_key,timeout=timeout)
-
-
-print(type(get_secret("QDRANT_URL")))
-print(type(get_secret("QDRANT_API_KEY")))
-print(repr(get_secret("QDRANT_URL")))
-print(bool(get_secret("QDRANT_API_KEY")))
